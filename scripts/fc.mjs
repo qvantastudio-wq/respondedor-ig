@@ -18,7 +18,7 @@
 //                                                 24h window only (src/broadcast.ts). Set up paused; --go starts it
 //   node scripts/fc.mjs broadcasts                each broadcast: status, sent, how many it could reach right now
 //
-// Options for copy / set: --post next|any|<media id>  --keyword "A,B"  --name "..."  --replies "one|two|three"  --publish
+// Options for copy / set: --post next|any|<media id>  --keyword "A,B"  --name "..."  --replies "one|two|three"  --dm <file.txt>  --publish
 //                         --graph <file.json> (the whole graph, as fc show <id> --json prints it)
 // Options for broadcast: --from <automation ids, comma> | any  --not-from <ids>  --tag "..."  --skip "member,..."  --per-min 8  --cap 200
 //                        --at 2026-11-27T15:00:00Z  --go | --pause
@@ -54,10 +54,15 @@ async function boot(id) {
 const num = (s) => (/^\d+$/.test(s ?? "") ? Number(s) : die("Give an automation id (fc list shows them)"));
 const postOf = (m) => (m === "next" ? "next post" : m ? `post ${m}` : "any post");
 
+function dmText() {
+  const text = readFileSync(String(flags.dm), "utf8").trim();
+  return text && text.length <= 1000 ? text : die(`The DM has ${text.length} characters: it needs 1 to 1000 (Instagram's limit)`);
+}
 function patch(g) {
   if (flags.graph) g = JSON.parse(readFileSync(String(flags.graph), "utf8"));
   const t = g.trigger;
   if (flags.post) t.media_id = flags.post === "any" ? null : String(flags.post);
+  if (flags.dm) (g.nodes.find((n) => n.kind === "message") ?? die("This automation has no message to change")).data.bubbles[0].text = dmText();
   if (flags.keyword) t.keyword = String(flags.keyword);
   if (flags.replies) t.public_reply = String(flags.replies).split("|").map((s) => s.trim()).filter(Boolean).join("\n");
   return g;
@@ -111,8 +116,7 @@ switch (cmd) {
   }
   case "new": {
     if (!flags.keyword || !flags.dm) die("Needs --keyword and --dm <file.txt>");
-    const text = readFileSync(String(flags.dm), "utf8").trim();
-    if (!text || text.length > 1000) die(`The DM has ${text.length} characters: it needs 1 to 1000 (Instagram's limit)`);
+    const text = dmText();
     const r = await fetch(`${BASE}/admin/automations/new`, { method: "POST", redirect: "manual", headers: auth, body: new URLSearchParams({ template: "comment" }) });
     const id = r.headers.get("location")?.match(/flows\/(\d+)/)?.[1] ?? die(`couldn't create it: ${r.status}`);
     const g = (await boot(id)).graph;
