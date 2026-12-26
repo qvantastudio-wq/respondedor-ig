@@ -7,6 +7,7 @@
 //   node scripts/fc.mjs show <id> [--json]        trigger, messages, key metrics (--json: the whole graph)
 //   node scripts/fc.mjs posts                     recent posts and reels with their ids
 //   node scripts/fc.mjs comments [<media id>]     latest comments and what happened to each
+//   node scripts/fc.mjs new --keyword X --dm <file.txt> [options]  comment X -> that text by DM; a draft unless --publish
 //   node scripts/fc.mjs copy <id> [options]       duplicate as a draft; with --publish it goes live
 //   node scripts/fc.mjs set <id> [options]        change the trigger; saved as a draft unless --publish
 //   node scripts/fc.mjs publish <id>              publish the current draft
@@ -106,6 +107,19 @@ switch (cmd) {
     const where = args[0] ? `WHERE c.media_id = '${args[0].replace(/\D/g, "")}'` : "";
     const rows = sql(`SELECT datetime(c.created_at/1000,'unixepoch') at, c.username, c.text, c.status, c.trigger_id, c.error FROM comments c ${where} ORDER BY c.created_at DESC LIMIT ${Number(flags.limit) || 20}`);
     for (const c of rows.reverse()) console.log(`${c.at}  ${String(c.status).padEnd(7)} ${c.trigger_id ? "#" + c.trigger_id : "  -"}  @${c.username ?? "?"}: ${c.text.replace(/\s+/g, " ").slice(0, 70)}${c.error ? `  (${c.error.slice(0, 80)})` : ""}`);
+    break;
+  }
+  case "new": {
+    if (!flags.keyword || !flags.dm) die("Needs --keyword and --dm <file.txt>");
+    const text = readFileSync(String(flags.dm), "utf8").trim();
+    if (!text || text.length > 1000) die(`The DM has ${text.length} characters: it needs 1 to 1000 (Instagram's limit)`);
+    const r = await fetch(`${BASE}/admin/automations/new`, { method: "POST", redirect: "manual", headers: auth, body: new URLSearchParams({ template: "comment" }) });
+    const id = r.headers.get("location")?.match(/flows\/(\d+)/)?.[1] ?? die(`couldn't create it: ${r.status}`);
+    const g = (await boot(id)).graph;
+    g.trigger.public_reply = null;
+    g.nodes = [...g.nodes.filter((n) => n.kind === "trigger"), { id: "m1", kind: "message", x: 380, y: 0, data: { bubbles: [{ text, buttons: [] }], quick_replies: [] } }];
+    g.edges = [{ from: "trigger", port: "next", to: "m1" }];
+    await save(id, patch(g));
     break;
   }
   case "copy": {
